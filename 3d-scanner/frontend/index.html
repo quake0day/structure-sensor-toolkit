@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Scanner - Structure Sensor</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: 'Segoe UI', sans-serif; background: #1a1a2e; color: #eee; overflow: hidden; }
+
+        .app { display: grid; grid-template-columns: 300px 1fr; grid-template-rows: 50px 1fr; height: 100vh; }
+
+        /* Header */
+        .header {
+            grid-column: 1 / -1;
+            background: #16213e;
+            display: flex; align-items: center; padding: 0 20px;
+            border-bottom: 1px solid #0f3460;
+        }
+        .header h1 { font-size: 18px; font-weight: 600; }
+        .header .status { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 13px; }
+        .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #e74c3c; }
+        .status-dot.connected { background: #2ecc71; }
+
+        /* Sidebar */
+        .sidebar {
+            background: #16213e; padding: 15px;
+            overflow-y: auto; border-right: 1px solid #0f3460;
+        }
+        .panel { margin-bottom: 20px; }
+        .panel-title { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #888; margin-bottom: 10px; }
+
+        .btn {
+            width: 100%; padding: 10px; border: none; border-radius: 6px;
+            font-size: 14px; cursor: pointer; margin-bottom: 8px;
+            transition: all 0.2s;
+        }
+        .btn-primary { background: #0f3460; color: #fff; }
+        .btn-primary:hover { background: #1a4a8a; }
+        .btn-success { background: #27ae60; color: #fff; }
+        .btn-success:hover { background: #2ecc71; }
+        .btn-danger { background: #c0392b; color: #fff; }
+        .btn-danger:hover { background: #e74c3c; }
+        .btn-warning { background: #f39c12; color: #fff; }
+        .btn-warning:hover { background: #f1c40f; }
+        .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+        .form-group { margin-bottom: 12px; }
+        .form-group label { display: block; font-size: 12px; color: #aaa; margin-bottom: 4px; }
+        .form-group input, .form-group select {
+            width: 100%; padding: 6px 10px; background: #0a0a1a; border: 1px solid #333;
+            border-radius: 4px; color: #eee; font-size: 13px;
+        }
+        .form-group input[type="range"] { padding: 0; }
+
+        .info-row { display: flex; justify-content: space-between; font-size: 12px; color: #aaa; margin-bottom: 4px; }
+        .info-row .val { color: #eee; font-weight: 600; }
+
+        .progress-bar {
+            width: 100%; height: 6px; background: #0a0a1a; border-radius: 3px; margin: 8px 0;
+        }
+        .progress-bar .fill { height: 100%; background: #3498db; border-radius: 3px; transition: width 0.3s; }
+
+        /* Main viewport */
+        .viewport { position: relative; background: #0a0a1a; }
+        #canvas3d { width: 100%; height: 100%; display: block; }
+
+        /* Preview overlay */
+        .preview-container {
+            position: absolute; bottom: 15px; left: 15px;
+            border: 1px solid #333; border-radius: 8px; overflow: hidden;
+            background: #000;
+        }
+        #depthPreview { width: 320px; height: 240px; display: block; }
+
+        /* Tab bar */
+        .tab-bar {
+            position: absolute; top: 15px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 2px; background: #16213e; border-radius: 8px; padding: 3px;
+        }
+        .tab {
+            padding: 6px 16px; border-radius: 6px; font-size: 13px;
+            cursor: pointer; color: #888; border: none; background: transparent;
+        }
+        .tab.active { background: #0f3460; color: #fff; }
+
+        /* Log */
+        .log {
+            position: absolute; bottom: 15px; right: 15px;
+            width: 350px; max-height: 200px; overflow-y: auto;
+            background: rgba(0,0,0,0.8); border-radius: 8px; padding: 10px;
+            font-family: 'Consolas', monospace; font-size: 11px;
+        }
+        .log-entry { margin-bottom: 2px; }
+        .log-entry.info { color: #3498db; }
+        .log-entry.success { color: #2ecc71; }
+        .log-entry.warn { color: #f39c12; }
+        .log-entry.error { color: #e74c3c; }
+    </style>
+</head>
+<body>
+<div class="app">
+    <!-- Header -->
+    <div class="header">
+        <h1>3D Scanner</h1>
+        <div class="status">
+            <div class="status-dot" id="statusDot"></div>
+            <span id="statusText">Disconnected</span>
+        </div>
+    </div>
+
+    <!-- Sidebar -->
+    <div class="sidebar">
+        <!-- Connection -->
+        <div class="panel">
+            <div class="panel-title">Connection</div>
+            <div class="form-group">
+                <label>Server</label>
+                <input type="text" id="serverUrl" value="ws://localhost:8080/ws">
+            </div>
+            <button class="btn btn-primary" id="btnConnect">Connect</button>
+        </div>
+
+        <!-- Scan Settings -->
+        <div class="panel">
+            <div class="panel-title">Scan Settings</div>
+            <div class="form-group">
+                <label>Steps (angles): <span id="stepsVal">24</span></label>
+                <input type="range" id="scanSteps" min="8" max="72" value="24" step="4">
+            </div>
+            <div class="form-group">
+                <label>Min Distance (mm)</label>
+                <input type="number" id="minDist" value="300" min="200" max="1000" step="50">
+            </div>
+            <div class="form-group">
+                <label>Max Distance (mm)</label>
+                <input type="number" id="maxDist" value="1200" min="500" max="3500" step="50">
+            </div>
+            <div class="form-group">
+                <label>Point Size</label>
+                <input type="range" id="pointSize" min="1" max="8" value="2" step="0.5">
+            </div>
+        </div>
+
+        <!-- Scan Controls -->
+        <div class="panel">
+            <div class="panel-title">Scan Controls</div>
+            <button class="btn btn-success" id="btnCaptureBg" disabled>1. Capture Background</button>
+            <button class="btn btn-primary" id="btnCapture" disabled>2. Capture Frame</button>
+            <div class="progress-bar"><div class="fill" id="scanProgress" style="width: 0%"></div></div>
+            <div class="info-row">
+                <span>Progress</span>
+                <span class="val" id="scanInfo">0 / 24 frames</span>
+            </div>
+            <div class="info-row">
+                <span>Points</span>
+                <span class="val" id="pointCount">0</span>
+            </div>
+            <button class="btn btn-danger" id="btnClear" disabled>Clear Scan</button>
+        </div>
+
+        <!-- Reconstruction -->
+        <div class="panel">
+            <div class="panel-title">3D Reconstruction</div>
+            <div class="form-group">
+                <label>Method</label>
+                <select id="reconMethod">
+                    <option value="poisson">Poisson (Recommended)</option>
+                    <option value="ball_pivot">Ball Pivot</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Quality (Poisson depth)</label>
+                <select id="reconDepth">
+                    <option value="7">Fast (7)</option>
+                    <option value="8">Normal (8)</option>
+                    <option value="9" selected>High (9)</option>
+                    <option value="10">Ultra (10)</option>
+                </select>
+            </div>
+            <button class="btn btn-warning" id="btnReconstruct" disabled>Reconstruct Mesh</button>
+            <button class="btn btn-primary" id="btnExport" disabled>Export GLB</button>
+        </div>
+    </div>
+
+    <!-- 3D Viewport -->
+    <div class="viewport" id="viewport">
+        <canvas id="canvas3d"></canvas>
+
+        <div class="tab-bar">
+            <button class="tab active" data-view="pointcloud">Point Cloud</button>
+            <button class="tab" data-view="mesh">3D Mesh</button>
+        </div>
+
+        <div class="preview-container">
+            <canvas id="depthPreview" width="320" height="240"></canvas>
+        </div>
+
+        <div class="log" id="log"></div>
+    </div>
+</div>
+
+<script type="importmap">
+{
+    "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.164.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.0/examples/jsm/"
+    }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { PLYExporter } from 'three/addons/exporters/PLYExporter.js';
+
+// ---- State ----
+let ws = null;
+let connected = false;
+let scanning = false;
+let capturedFrames = 0;
+let totalSteps = 24;
+let backgroundFrame = null;
+let allPoints = [];
+let currentView = 'pointcloud';
+
+// ---- Three.js Setup ----
+const canvas = document.getElementById('canvas3d');
+const viewport = document.getElementById('viewport');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setClearColor(0x0a0a1a);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, 1, 1, 10000);
+camera.position.set(0, 300, 600);
+
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.1;
+
+// Grid
+const grid = new THREE.GridHelper(1000, 20, 0x333355, 0x222244);
+scene.add(grid);
+
+// Axes
+const axes = new THREE.AxesHelper(200);
+scene.add(axes);
+
+// Lights
+scene.add(new THREE.AmbientLight(0x404040, 2));
+const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+dirLight.position.set(500, 500, 500);
+scene.add(dirLight);
+
+// Point cloud geometry
+const MAX_POINTS = 5000000;
+const pcGeometry = new THREE.BufferGeometry();
+const pcPositions = new Float32Array(MAX_POINTS * 3);
+const pcColors = new Float32Array(MAX_POINTS * 3);
+pcGeometry.setAttribute('position', new THREE.BufferAttribute(pcPositions, 3));
+pcGeometry.setAttribute('color', new THREE.BufferAttribute(pcColors, 3));
+pcGeometry.setDrawRange(0, 0);
+
+const pcMaterial = new THREE.PointsMaterial({
+    size: 2, vertexColors: true, sizeAttenuation: true
+});
+const pointCloud = new THREE.Points(pcGeometry, pcMaterial);
+scene.add(pointCloud);
+
+// Mesh placeholder
+let reconstructedMesh = null;
+
+// ---- Resize ----
+function resize() {
+    const w = viewport.clientWidth;
+    const h = viewport.clientHeight;
+    renderer.setSize(w, h);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---- Animation ----
+function animate() {
+    requestAnimationFrame(animate);
+    controls.update();
+    renderer.render(scene, camera);
+}
+animate();
+
+// ---- Logging ----
+const logEl = document.getElementById('log');
+function log(msg, type = 'info') {
+    const entry = document.createElement('div');
+    entry.className = `log-entry ${type}`;
+    const time = new Date().toLocaleTimeString();
+    entry.textContent = `[${time}] ${msg}`;
+    logEl.appendChild(entry);
+    logEl.scrollTop = logEl.scrollHeight;
+    // Keep max 50 entries
+    while (logEl.children.length > 50) logEl.removeChild(logEl.firstChild);
+}
+
+// ---- Depth Preview ----
+const previewCanvas = document.getElementById('depthPreview');
+const previewCtx = previewCanvas.getContext('2d');
+
+function renderDepthPreview(data, width, height) {
+    const imageData = previewCtx.createImageData(width, height);
+    const depthView = new Uint16Array(data.buffer, data.byteOffset, width * height);
+
+    let minD = 65535, maxD = 0;
+    for (let i = 0; i < depthView.length; i++) {
+        if (depthView[i] > 0) {
+            minD = Math.min(minD, depthView[i]);
+            maxD = Math.max(maxD, depthView[i]);
+        }
+    }
+
+    const range = maxD - minD || 1;
+    for (let i = 0; i < depthView.length; i++) {
+        const d = depthView[i];
+        const idx = i * 4;
+        if (d === 0) {
+            imageData.data[idx] = imageData.data[idx+1] = imageData.data[idx+2] = 0;
+        } else {
+            const norm = (d - minD) / range;
+            // Turbo-like colormap
+            imageData.data[idx]     = Math.floor(Math.max(0, Math.min(255, (1.0 - norm) * 255)));
+            imageData.data[idx + 1] = Math.floor(Math.max(0, Math.min(255, Math.sin(norm * Math.PI) * 255)));
+            imageData.data[idx + 2] = Math.floor(Math.max(0, Math.min(255, norm * 255)));
+        }
+        imageData.data[idx + 3] = 255;
+    }
+
+    previewCtx.putImageData(imageData, 0, 0);
+}
+
+// ---- Point Cloud Management ----
+let totalPointCount = 0;
+
+function addPointsToCloud(points, angle) {
+    // points: Float32Array [x, y, z, x, y, z, ...]
+    const count = points.length / 3;
+    const cosA = Math.cos(angle);
+    const sinA = Math.sin(angle);
+
+    const positions = pcGeometry.attributes.position.array;
+    const colors = pcGeometry.attributes.color.array;
+
+    for (let i = 0; i < count && totalPointCount < MAX_POINTS; i++) {
+        const x = points[i * 3];
+        const y = points[i * 3 + 1];
+        const z = points[i * 3 + 2];
+
+        // Apply turntable rotation (around Y axis)
+        const rx = x * cosA - z * sinA;
+        const rz = x * sinA + z * cosA;
+
+        const idx = totalPointCount * 3;
+        positions[idx] = rx;
+        positions[idx + 1] = y;
+        positions[idx + 2] = rz;
+
+        // Color based on height (Y)
+        const h = (y + 200) / 400;
+        colors[idx] = 0.2 + h * 0.3;
+        colors[idx + 1] = 0.5 + h * 0.4;
+        colors[idx + 2] = 0.8 - h * 0.3;
+
+        totalPointCount++;
+    }
+
+    pcGeometry.setDrawRange(0, totalPointCount);
+    pcGeometry.attributes.position.needsUpdate = true;
+    pcGeometry.attributes.color.needsUpdate = true;
+    pcGeometry.computeBoundingSphere();
+
+    document.getElementById('pointCount').textContent = totalPointCount.toLocaleString();
+}
+
+function clearPointCloud() {
+    totalPointCount = 0;
+    capturedFrames = 0;
+    allPoints = [];
+    pcGeometry.setDrawRange(0, 0);
+    updateScanProgress();
+    document.getElementById('pointCount').textContent = '0';
+    if (reconstructedMesh) {
+        scene.remove(reconstructedMesh);
+        reconstructedMesh = null;
+    }
+    log('Scan cleared', 'warn');
+}
+
+// ---- WebSocket ----
+function connectWS() {
+    const url = document.getElementById('serverUrl').value;
+    log(`Connecting to ${url}...`);
+
+    ws = new WebSocket(url);
+    ws.binaryType = 'arraybuffer';
+
+    ws.onopen = () => {
+        connected = true;
+        document.getElementById('statusDot').classList.add('connected');
+        document.getElementById('statusText').textContent = 'Connected';
+        document.getElementById('btnConnect').textContent = 'Disconnect';
+        document.getElementById('btnCaptureBg').disabled = false;
+        document.getElementById('btnCapture').disabled = false;
+        document.getElementById('btnClear').disabled = false;
+        log('Connected to sensor server', 'success');
+
+        // Start preview stream
+        ws.send(JSON.stringify({ cmd: 'start_preview' }));
+    };
+
+    ws.onmessage = (evt) => {
+        if (typeof evt.data === 'string') {
+            handleJsonMessage(JSON.parse(evt.data));
+        } else {
+            handleBinaryMessage(evt.data);
+        }
+    };
+
+    ws.onclose = () => {
+        connected = false;
+        document.getElementById('statusDot').classList.remove('connected');
+        document.getElementById('statusText').textContent = 'Disconnected';
+        document.getElementById('btnConnect').textContent = 'Connect';
+        log('Disconnected', 'warn');
+    };
+
+    ws.onerror = (e) => {
+        log('WebSocket error', 'error');
+    };
+}
+
+function handleJsonMessage(msg) {
+    if (msg.type === 'scan_complete') {
+        log(`Frame ${msg.frame}/${msg.total} captured: ${msg.points} points at ${msg.angle.toFixed(1)}°`, 'success');
+    } else if (msg.type === 'background_captured') {
+        log('Background captured', 'success');
+    } else if (msg.type === 'error') {
+        log(msg.message, 'error');
+    } else if (msg.type === 'info') {
+        log(msg.message, 'info');
+    }
+}
+
+function handleBinaryMessage(buffer) {
+    const view = new DataView(buffer);
+    const msgType = view.getUint8(0);
+
+    if (msgType === 1) {
+        // Depth preview: [type:1][width:u16][height:u16][depth_data...]
+        const width = view.getUint16(1, true);
+        const height = view.getUint16(3, true);
+        const depthData = new Uint8Array(buffer, 5);
+        renderDepthPreview(depthData, width, height);
+
+    } else if (msgType === 2) {
+        // Point cloud data: [type:1][frame:u16][angle:f32][count:u32][xyz_floats...]
+        const frame = view.getUint16(1, true);
+        const angle = view.getFloat32(3, true);
+        const count = view.getUint32(7, true);
+        const points = new Float32Array(buffer, 11, count * 3);
+
+        addPointsToCloud(points, angle * Math.PI / 180);
+
+        capturedFrames = frame + 1;
+        updateScanProgress();
+
+        // Store raw points for PLY export
+        allPoints.push({ points: new Float32Array(points), angle });
+    }
+}
+
+function updateScanProgress() {
+    totalSteps = parseInt(document.getElementById('scanSteps').value);
+    const pct = (capturedFrames / totalSteps * 100).toFixed(0);
+    document.getElementById('scanProgress').style.width = pct + '%';
+    document.getElementById('scanInfo').textContent = `${capturedFrames} / ${totalSteps} frames`;
+
+    if (capturedFrames >= totalSteps) {
+        document.getElementById('btnReconstruct').disabled = false;
+        log(`Scan complete! ${totalPointCount} points collected.`, 'success');
+    }
+}
+
+// ---- Reconstruction ----
+async function reconstructMesh() {
+    if (totalPointCount === 0) return;
+
+    log('Generating PLY file...');
+    const plyData = generatePLY();
+
+    log('Sending to reconstruction service...');
+    document.getElementById('btnReconstruct').disabled = true;
+
+    try {
+        const method = document.getElementById('reconMethod').value;
+        const depth = document.getElementById('reconDepth').value;
+
+        const formData = new FormData();
+        formData.append('file', new Blob([plyData], { type: 'application/octet-stream' }), 'scan.ply');
+
+        const response = await fetch(
+            `http://localhost:8081/reconstruct?method=${method}&depth=${depth}&output_format=glb`,
+            { method: 'POST', body: formData }
+        );
+
+        if (!response.ok) {
+            const err = await response.json();
+            throw new Error(err.detail || 'Reconstruction failed');
+        }
+
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+
+        // Load GLB
+        const loader = new GLTFLoader();
+        loader.load(url, (gltf) => {
+            if (reconstructedMesh) scene.remove(reconstructedMesh);
+
+            reconstructedMesh = gltf.scene;
+            reconstructedMesh.traverse(child => {
+                if (child.isMesh) {
+                    child.material = new THREE.MeshStandardMaterial({
+                        color: 0x4a90d9, metalness: 0.3, roughness: 0.7,
+                        side: THREE.DoubleSide
+                    });
+                }
+            });
+            scene.add(reconstructedMesh);
+
+            document.getElementById('btnExport').disabled = false;
+            log('Mesh reconstruction complete!', 'success');
+
+            // Switch to mesh view
+            switchView('mesh');
+        });
+
+    } catch (e) {
+        log(`Reconstruction failed: ${e.message}`, 'error');
+        document.getElementById('btnReconstruct').disabled = false;
+    }
+}
+
+function generatePLY() {
+    // Build accumulated point cloud with rotations applied
+    const positions = pcGeometry.attributes.position.array;
+    const header = `ply\nformat binary_little_endian 1.0\nelement vertex ${totalPointCount}\nproperty float x\nproperty float y\nproperty float z\nend_header\n`;
+
+    const headerBytes = new TextEncoder().encode(header);
+    const dataBytes = new Float32Array(totalPointCount * 3);
+    for (let i = 0; i < totalPointCount * 3; i++) {
+        dataBytes[i] = positions[i];
+    }
+
+    const result = new Uint8Array(headerBytes.length + dataBytes.byteLength);
+    result.set(headerBytes, 0);
+    result.set(new Uint8Array(dataBytes.buffer), headerBytes.length);
+    return result;
+}
+
+function exportGLB() {
+    if (!reconstructedMesh) return;
+    // Re-download from server
+    log('Use the browser download from the reconstruction step.', 'info');
+}
+
+function switchView(view) {
+    currentView = view;
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelector(`.tab[data-view="${view}"]`).classList.add('active');
+
+    pointCloud.visible = (view === 'pointcloud');
+    if (reconstructedMesh) reconstructedMesh.visible = (view === 'mesh');
+}
+
+// ---- Event Listeners ----
+document.getElementById('btnConnect').addEventListener('click', () => {
+    if (connected) {
+        ws.close();
+    } else {
+        connectWS();
+    }
+});
+
+document.getElementById('btnCaptureBg').addEventListener('click', () => {
+    if (ws && connected) {
+        ws.send(JSON.stringify({ cmd: 'capture_background' }));
+    }
+});
+
+document.getElementById('btnCapture').addEventListener('click', () => {
+    if (ws && connected) {
+        totalSteps = parseInt(document.getElementById('scanSteps').value);
+        const minDist = parseInt(document.getElementById('minDist').value);
+        const maxDist = parseInt(document.getElementById('maxDist').value);
+        const angle = (capturedFrames / totalSteps) * 360;
+
+        ws.send(JSON.stringify({
+            cmd: 'capture_frame',
+            frame: capturedFrames,
+            total: totalSteps,
+            angle: angle,
+            min_dist: minDist,
+            max_dist: maxDist
+        }));
+    }
+});
+
+document.getElementById('btnClear').addEventListener('click', clearPointCloud);
+document.getElementById('btnReconstruct').addEventListener('click', reconstructMesh);
+document.getElementById('btnExport').addEventListener('click', exportGLB);
+
+document.getElementById('scanSteps').addEventListener('input', (e) => {
+    document.getElementById('stepsVal').textContent = e.target.value;
+    totalSteps = parseInt(e.target.value);
+    updateScanProgress();
+});
+
+document.getElementById('pointSize').addEventListener('input', (e) => {
+    pcMaterial.size = parseFloat(e.target.value);
+});
+
+document.querySelectorAll('.tab').forEach(tab => {
+    tab.addEventListener('click', () => switchView(tab.dataset.view));
+});
+
+log('3D Scanner ready. Connect to sensor server to begin.', 'info');
+</script>
+</body>
+</html>

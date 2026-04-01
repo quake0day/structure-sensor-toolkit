@@ -1,0 +1,35 @@
+# Build
+build/
+*.obj
+*.pdb
+*.ilk
+*.exp
+
+# Dependencies (too large for git)
+vcpkg/
+deps/
+OpenNI2.zip
+
+# IDE
+.vs/
+.vscode/
+*.suo
+*.user
+CMakeSettings.json
+
+# Runtime output
+captures/*.png
+captures/*.avi
+models/*.glb
+models/*.obj
+models/*.stl
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+
+# OS
+Thumbs.db
+.DS_Store
